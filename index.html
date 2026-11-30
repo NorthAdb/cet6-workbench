@@ -146,6 +146,14 @@
       color: inherit;
       font-weight: inherit;
     }
+    body[data-filter="none"] .vocab-token.in-user-notebook {
+      background: #f5f3ff;
+      color: #5b21b6;
+      border-bottom: 2px solid #8b5cf6;
+      border-radius: 3px;
+      padding: 0 2px;
+      font-weight: 600;
+    }
 
   </style>
 </head>
@@ -5871,6 +5879,48 @@ LONG_READING_SET3.sourceLabel = "I Drive Safely 原文";
       gistSyncTimer = setTimeout(() => { pushToGist(false); }, 1200);
     }
 
+    function expandWordInflections(word) {
+      const w = (word || "").trim().toLowerCase();
+      if (!w) return [];
+      const forms = new Set([w]);
+      if (!w.includes(" ") && /^[a-z]+$/.test(w) && w.length >= 3) {
+        forms.add(w + "s");
+        forms.add(w + "es");
+        if (/[^aeiou]y$/.test(w)) {
+          const stem = w.slice(0, -1);
+          forms.add(stem + "ies");
+          forms.add(stem + "ied");
+          forms.add(stem + "ier");
+          forms.add(stem + "iest");
+          forms.add(w + "ing");
+        } else if (w.endsWith("e")) {
+          forms.add(w + "d");
+          forms.add(w + "r");
+          forms.add(w + "st");
+          if (w.length >= 4 && !w.endsWith("ee")) forms.add(w.slice(0, -1) + "ing");
+        } else {
+          forms.add(w + "ed");
+          forms.add(w + "ing");
+          forms.add(w + "er");
+          forms.add(w + "est");
+          if (/[aeiou][bcdfghlmnprstz]$/.test(w)) {
+            const last = w[w.length - 1];
+            forms.add(w + last + "ed");
+            forms.add(w + last + "ing");
+            forms.add(w + last + "er");
+            forms.add(w + last + "est");
+          }
+        }
+        // 反向纳入不规则变形（如 go -> went/gone, child -> children）
+        if (typeof IRREGULAR_LEMMAS === "object" && IRREGULAR_LEMMAS) {
+          Object.entries(IRREGULAR_LEMMAS).forEach(([inflected, base]) => {
+            if (base === w) forms.add(inflected);
+          });
+        }
+      }
+      return Array.from(forms);
+    }
+
     function highlightVocabInText(rawText) {
       let out = rawText.replace(VOCAB_REGEX, (match) => {
         const key = FORM_TO_KEY[match.toLowerCase()];
@@ -5878,19 +5928,32 @@ LONG_READING_SET3.sourceLabel = "I Drive Safely 原文";
         const entry = VOCAB_DB[key];
         const masteredCls = state.mastered.has(key) ? " mastered" : "";
         const activeCls = state.activeWordKey === key ? " active-word" : "";
-        return `<span class="vocab-token tier-${entry.tier}${masteredCls}${activeCls}" data-word="${key}">${match}</span>`;
+        const nbCls = findInNotebook(entry.word) ? " in-user-notebook" : "";
+        return `<span class="vocab-token tier-${entry.tier}${masteredCls}${activeCls}${nbCls}" data-word="${key}">${match}</span>`;
       });
       if (state.userNotebook && state.userNotebook.length > 0) {
-        const customWords = [...state.userNotebook]
-          .filter(it => it.word && !FORM_TO_KEY[it.word.toLowerCase()])
-          .sort((a, b) => b.word.length - a.word.length);
-        if (customWords.length > 0) {
-          const escapedList = customWords.map(it => it.word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+        const formToEntry = new Map();
+        const allCustomForms = [];
+        state.userNotebook.forEach(it => {
+          if (!it.word) return;
+          const lw = it.word.toLowerCase();
+          if (FORM_TO_KEY[lw]) return;
+          expandWordInflections(lw).forEach(f => {
+            if (!FORM_TO_KEY[f] && !formToEntry.has(f)) {
+              formToEntry.set(f, it);
+              allCustomForms.push(f);
+            }
+          });
+        });
+        if (allCustomForms.length > 0) {
+          allCustomForms.sort((a, b) => b.length - a.length);
+          const escapedList = allCustomForms.map(f => f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
           const uRegex = new RegExp(`(?![^<]*>)\\b(${escapedList.join("|")})\\b`, "gi");
           out = out.replace(uRegex, (m) => {
-            const entry = findInNotebook(m);
+            const entry = formToEntry.get(m.toLowerCase()) || findInNotebook(m);
             const mCls = entry && entry.mastered ? " user-mastered" : "";
-            return `<span class="user-vocab-token${mCls}" data-user-word="${m.replace(/"/g, '&quot;')}">${m}</span>`;
+            const canonicalWord = (entry && entry.word) ? entry.word : m;
+            return `<span class="user-vocab-token${mCls}" data-user-word="${canonicalWord.replace(/"/g, '&quot;')}">${m}</span>`;
           });
         }
       }
