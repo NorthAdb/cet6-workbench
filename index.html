@@ -5591,18 +5591,75 @@ LONG_READING_SET3.sourceLabel = "I Drive Safely 原文";
         ALL_FORMS.push(f);
       });
     });
+    function expandWordInflections(word) {
+      const w = (word || "").trim().toLowerCase();
+      if (!w) return [];
+      const forms = new Set([w]);
+      if (!w.includes(" ") && /^[a-z]+$/.test(w) && w.length >= 3) {
+        forms.add(w + "s");
+        forms.add(w + "es");
+        if (/[^aeiou]y$/.test(w)) {
+          const stem = w.slice(0, -1);
+          forms.add(stem + "ies");
+          forms.add(stem + "ied");
+          forms.add(stem + "ier");
+          forms.add(stem + "iest");
+          forms.add(w + "ing");
+        } else if (w.endsWith("e")) {
+          forms.add(w + "d");
+          forms.add(w + "r");
+          forms.add(w + "st");
+          if (w.length >= 4 && !w.endsWith("ee")) forms.add(w.slice(0, -1) + "ing");
+        } else {
+          forms.add(w + "ed");
+          forms.add(w + "ing");
+          forms.add(w + "er");
+          forms.add(w + "est");
+          if (/[aeiou][bcdfghlmnprstz]$/.test(w)) {
+            const last = w[w.length - 1];
+            forms.add(w + last + "ed");
+            forms.add(w + last + "ing");
+            forms.add(w + last + "er");
+            forms.add(w + last + "est");
+          }
+        }
+        // 反向纳入不规则变形（如 go -> went/gone, child -> children）
+        if (typeof IRREGULAR_LEMMAS === "object" && IRREGULAR_LEMMAS) {
+          Object.entries(IRREGULAR_LEMMAS).forEach(([inflected, base]) => {
+            if (base === w) forms.add(inflected);
+          });
+        }
+      }
+      return Array.from(forms);
+    }
+
     let VOCAB_REGEX = null;
     function rebuildVocabIndex() {
       Object.keys(FORM_TO_KEY).forEach(k => delete FORM_TO_KEY[k]);
       ALL_FORMS.length = 0;
+      const seen = new Set();
+      // 第一轮：优先注册词库显式声明的所有 forms
       Object.entries(VOCAB_DB).forEach(([key, entry]) => {
         (entry.forms || [entry.word || key]).forEach(f => {
-          FORM_TO_KEY[f.toLowerCase()] = key;
-          ALL_FORMS.push(f);
+          const lf = String(f || "").trim().toLowerCase();
+          if (!lf) return;
+          FORM_TO_KEY[lf] = key;
+          if (!seen.has(lf)) { seen.add(lf); ALL_FORMS.push(lf); }
+        });
+      });
+      // 第二轮：对所有核心词自动展开常见复数、时态、比较级与不规则变形，避免如 assumption 漏标 assumptions
+      Object.entries(VOCAB_DB).forEach(([key, entry]) => {
+        (entry.forms || [entry.word || key]).forEach(f => {
+          expandWordInflections(f).forEach(inf => {
+            if (!FORM_TO_KEY[inf]) {
+              FORM_TO_KEY[inf] = key;
+              if (!seen.has(inf)) { seen.add(inf); ALL_FORMS.push(inf); }
+            }
+          });
         });
       });
       ALL_FORMS.sort((a, b) => b.length - a.length);
-      VOCAB_REGEX = new RegExp(`\\b(${ALL_FORMS.map(s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\b`, 'gi');
+      VOCAB_REGEX = new RegExp(`(?![^<]*>)\\b(${ALL_FORMS.map(s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\b`, 'gi');
     }
     rebuildVocabIndex();
 
@@ -5877,48 +5934,6 @@ LONG_READING_SET3.sourceLabel = "I Drive Safely 原文";
       if (!cfg.token || !cfg.autoSync) return;
       if (gistSyncTimer) clearTimeout(gistSyncTimer);
       gistSyncTimer = setTimeout(() => { pushToGist(false); }, 1200);
-    }
-
-    function expandWordInflections(word) {
-      const w = (word || "").trim().toLowerCase();
-      if (!w) return [];
-      const forms = new Set([w]);
-      if (!w.includes(" ") && /^[a-z]+$/.test(w) && w.length >= 3) {
-        forms.add(w + "s");
-        forms.add(w + "es");
-        if (/[^aeiou]y$/.test(w)) {
-          const stem = w.slice(0, -1);
-          forms.add(stem + "ies");
-          forms.add(stem + "ied");
-          forms.add(stem + "ier");
-          forms.add(stem + "iest");
-          forms.add(w + "ing");
-        } else if (w.endsWith("e")) {
-          forms.add(w + "d");
-          forms.add(w + "r");
-          forms.add(w + "st");
-          if (w.length >= 4 && !w.endsWith("ee")) forms.add(w.slice(0, -1) + "ing");
-        } else {
-          forms.add(w + "ed");
-          forms.add(w + "ing");
-          forms.add(w + "er");
-          forms.add(w + "est");
-          if (/[aeiou][bcdfghlmnprstz]$/.test(w)) {
-            const last = w[w.length - 1];
-            forms.add(w + last + "ed");
-            forms.add(w + last + "ing");
-            forms.add(w + last + "er");
-            forms.add(w + last + "est");
-          }
-        }
-        // 反向纳入不规则变形（如 go -> went/gone, child -> children）
-        if (typeof IRREGULAR_LEMMAS === "object" && IRREGULAR_LEMMAS) {
-          Object.entries(IRREGULAR_LEMMAS).forEach(([inflected, base]) => {
-            if (base === w) forms.add(inflected);
-          });
-        }
-      }
-      return Array.from(forms);
     }
 
     function highlightVocabInText(rawText) {
