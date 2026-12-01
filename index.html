@@ -475,6 +475,42 @@
   "sourceUrl": "https://mtoutiao.xdf.cn/cet4-6/202606/15219879.html",
   "sourceLabel": "新东方四六级网 · 六级长篇阅读关键词定位法"
 };
+    function getLemmaCandidates(word) {
+      const w = word.toLowerCase();
+      const candidates = [w];
+      if (IRREGULAR_LEMMAS[w]) candidates.push(IRREGULAR_LEMMAS[w]);
+      // 复数 / 三单 -s, -es, -ies, -ves
+      if (w.endsWith("ies") && w.length > 4) candidates.push(w.slice(0, -3) + "y");
+      if (w.endsWith("ves") && w.length > 4) { candidates.push(w.slice(0, -3) + "f"); candidates.push(w.slice(0, -3) + "fe"); }
+      if (w.endsWith("es") && w.length > 3) candidates.push(w.slice(0, -2));
+      if (w.endsWith("s") && !w.endsWith("ss") && w.length > 2) candidates.push(w.slice(0, -1));
+      // 过去式 / 分词 -ed, -ied, -d
+      if (w.endsWith("ied") && w.length > 4) candidates.push(w.slice(0, -3) + "y");
+      if (w.endsWith("ed") && w.length > 3) {
+        const stem = w.slice(0, -2);
+        candidates.push(stem);
+        candidates.push(w.slice(0, -1)); // e.g. normalized -> normalize
+        if (stem.length >= 2 && stem[stem.length - 1] === stem[stem.length - 2]) {
+          candidates.push(stem.slice(0, -1)); // 双写辅音还原
+        }
+      }
+      // 进行时 -ing
+      if (w.endsWith("ing") && w.length > 4) {
+        const stem = w.slice(0, -3);
+        candidates.push(stem);
+        candidates.push(stem + "e"); // losing -> lose, making -> make
+        if (stem.length >= 2 && stem[stem.length - 1] === stem[stem.length - 2]) {
+          candidates.push(stem.slice(0, -1));
+        }
+      }
+      // 副词 -ly
+      if (w.endsWith("ly") && w.length > 4) {
+        candidates.push(w.slice(0, -2));
+        candidates.push(w.slice(0, -2) + "e");
+      }
+      return [...new Set(candidates)];
+    }
+
     let manifestLoadDone = false;
 
     const state = {
