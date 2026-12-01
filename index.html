@@ -382,6 +382,7 @@
     const VOCAB_DB = {};
     const MINI_DICT = {};
     const PHRASE_DICT = {};
+    const BASE_DICT = {}; // 离线权威基础词库（papers/dict.json，26,000+ 词）
     const EXAMS_REGISTRY = {};
     const IRREGULAR_LEMMAS = {"lost": "lose", "losing": "lose", "thought": "think", "fallen": "fall", "seen": "see", "lives": "life", "better": "good", "harder": "hard", "threatened": "threaten", "blinded": "blind", "accompanies": "accompany", "friends": "friend", "friendships": "friendship", "stories": "story", "achievements": "achievement", "relationships": "relationship", "grades": "grade", "positions": "position", "awards": "award", "experts": "expert", "limits": "limit", "others": "other", "buried": "bury", "winning": "win", "getting": "get", "excelling": "excel", "battling": "battle", "continuing": "continue", "dealing": "deal", "connecting": "connect", "increasingly": "increase", "ties": "tie", "heads": "head", "years": "year", "dollars": "dollar", "billions": "billion", "happens": "happen", "represents": "represent", "clearly": "clear", "deeply": "deep", "highly": "high", "rooted": "root", "shared": "share", "related": "relate", "based": "base", "caused": "cause", "failed": "fail", "divided": "divide", "realized": "realize", "treated": "treat", "increased": "increase", "training": "train", "viewing": "view", "seeing": "see", "having": "have", "missing": "miss", "pushing": "push", "understanding": "understand", "speakers": "speaker", "shrug": "shrug off", "status": "status quo", "quo": "status quo", "said": "say", "taught": "teach", "found": "find", "kept": "keep", "children": "child", "grandchildren": "grandchild", "disputes": "dispute", "debates": "debate", "conversations": "conversation", "consequences": "consequence", "incomes": "income", "issues": "issue", "opportunities": "opportunity", "differences": "difference", "conflicts": "conflict", "connections": "connection", "principles": "principle", "educators": "educator", "strategies": "strategy", "divisions": "division", "advancements": "advancement", "reports": "report", "diseases": "disease", "bought": "buy", "sold": "sell", "caught": "catch", "brought": "bring", "chosen": "choose", "gotten": "get", "laid": "lay", "stolen": "steal", "shown": "show", "heard": "hear", "driven": "drive", "felt": "feel", "realised": "realize", "organised": "organise", "organisations": "organise", "characterised": "characterise", "healthier": "health", "stronger": "strong", "larger": "large", "faster": "fast", "loudest": "loud", "simplest": "simple", "strangest": "strange", "ridding": "rid", "putting": "put", "running": "run", "spiraling": "spiral", "forging": "forge", "enabling": "enable", "activating": "activate", "contributing": "contribute", "influencing": "influence", "practicing": "practice", "receiving": "receive", "noticing": "notice", "handling": "handle", "trading": "trade", "facing": "face", "taking": "take", "coming": "come", "giving": "give", "revolutionizing": "revolution", "emotionally": "emotion", "emotional": "emotion", "excessively": "excessive", "financially": "financial", "compassionately": "compassion", "confidently": "confident", "continuously": "continuous", "harshly": "harsh", "potentially": "potential", "previously": "previous", "randomly": "random", "complexity": "complex", "reactivity": "react", "reaction": "react", "responses": "respond", "response": "respond", "protection": "protect", "distractions": "distract", "distraction": "distract", "distracting": "distract", "distracted": "distract", "judgments": "judge", "judgment": "judge", "listeners": "listen", "memories": "memory", "boundaries": "boundary", "communities": "community", "families": "family", "businesses": "business", "characteristics": "characteristic", "calculations": "calculation", "corporations": "corporation", "preferences": "preference", "suggestions": "suggestion", "situations": "situation", "theorists": "theorist", "treadmills": "treadmill", "vehicles": "vehicle", "recipients": "recipient", "receiver": "receive", "incapable": "capable", "tech": "technology", "technological": "technology"};
     const QUESTION_TYPES_DB = [
@@ -803,6 +804,16 @@
           });
         }
       } catch (e) {}
+      // 后台加载离线权威基础词库 papers/dict.json（支持浏览器缓存，不阻塞首屏渲染）
+      if (/^https?:$/i.test(window.location.protocol) && !Object.keys(BASE_DICT).length) {
+        const dictUrl = new URL("papers/dict.json", window.location.href).toString();
+        fetch(dictUrl).then(r => r.ok ? r.json() : null).then(d => {
+          if (d && typeof d === "object") {
+            Object.assign(BASE_DICT, d);
+            healNotebookUndefinedEntries();
+          }
+        }).catch(() => {});
+      }
       manifestLoadDone = true;
       healNotebookUndefinedEntries();
       const mod = getCurrentModule();
@@ -1574,7 +1585,7 @@
       }).join("");
     }
 
-    const ONLINE_DICT_CACHE_KEY = "cet6_online_dict_cache_v2";
+    const ONLINE_DICT_CACHE_KEY = "cet6_online_dict_cache_v3";
     function getOnlineDictCache() {
       try { return JSON.parse(localStorage.getItem(ONLINE_DICT_CACHE_KEY) || "{}"); } catch (_) { return {}; }
     }
@@ -1620,6 +1631,7 @@
           if (VOCAB_DB[lw]) { item.meaning = VOCAB_DB[lw].meanings[0]; changed = true; }
           else if (MINI_DICT[lw]) { item.meaning = normalizeDictEntry(MINI_DICT[lw]).zh; changed = true; }
           else if (PHRASE_DICT[lw]) { item.meaning = normalizeDictEntry(PHRASE_DICT[lw]).zh; changed = true; }
+          else if (BASE_DICT[lw]) { item.meaning = Array.isArray(BASE_DICT[lw]) ? BASE_DICT[lw][1] : String(BASE_DICT[lw]); changed = true; }
         }
       });
       if (changed) saveUserNotebook();
@@ -1656,7 +1668,7 @@
       const posCnMap = { noun: "n.", verb: "v.", adjective: "adj.", adverb: "adv.", preposition: "prep.", conjunction: "conj.", pronoun: "pron.", interjection: "interj." };
       const wikiWord = (lemmaHint || term).toLowerCase();
       const reqs = [
-        fetch(`https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=zh-CN&dt=t&dt=bd&q=${encodeURIComponent(term)}`).then(r => r.ok ? r.json() : null).catch(() => null),
+        fetch(`https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=zh-CN&dt=t&q=${encodeURIComponent(term)}`).then(r => r.ok ? r.json() : null).catch(() => null),
         isPhrase ? Promise.resolve(null) : fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(term)}`).then(r => r.ok ? r.json() : null).catch(() => null),
         fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(term)}&langpair=en|zh-CN`).then(r => r.ok ? r.json() : null).catch(() => null),
         isPhrase ? Promise.resolve(null) : fetch(`https://zh.wiktionary.org/w/api.php?action=query&prop=extracts&explaintext=1&exchars=700&format=json&origin=*&titles=${encodeURIComponent(wikiWord)}`).then(r => r.ok ? r.json() : null).catch(() => null)
@@ -1693,7 +1705,7 @@
       }
       if (!zhParts.length && !isPhrase && lemmaHint && lemmaHint.toLowerCase() !== term.toLowerCase()) {
         const [gtxBase, mmBase] = await Promise.all([
-          fetch(`https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=zh-CN&dt=t&dt=bd&q=${encodeURIComponent(lemmaHint)}`).then(r => r.ok ? r.json() : null).catch(() => null),
+          fetch(`https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=zh-CN&dt=t&q=${encodeURIComponent(lemmaHint)}`).then(r => r.ok ? r.json() : null).catch(() => null),
           fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(lemmaHint)}&langpair=en|zh-CN`).then(r => r.ok ? r.json() : null).catch(() => null)
         ]);
         if (Array.isArray(gtxBase) && Array.isArray(gtxBase[0])) {
@@ -1848,10 +1860,34 @@
         }
       }
 
+      for (const cand of candidates) {
+        if (BASE_DICT[cand]) {
+          const rawEntry = BASE_DICT[cand];
+          const ph = Array.isArray(rawEntry) && rawEntry[0] ? `/${rawEntry[0]}/` : "";
+          const zh = Array.isArray(rawEntry) ? rawEntry[1] : String(rawEntry);
+          const posMatch = zh.match(/^((?:(?:n|v|vt|vi|a|adj|adv|prep|conj|pron|interj)\.)(?:\s*\/\s*(?:n|v|vt|vi|a|adj|adv|prep|conj|pron|interj)\.)*)\s*/i);
+          state.searchResult = {
+            word: cand,
+            phonetic: cand !== q ? `${ph ? ph + " " : ""}（由 ${q} 还原原型）` : ph,
+            pos: posMatch ? posMatch[1] : "",
+            zh,
+            syn: "",
+            source: "离线权威英汉词典"
+          };
+          const nbItem = findInNotebook(cand);
+          if (nbItem && (!nbItem.meaning || nbItem.meaning === "undefined")) {
+            nbItem.meaning = zh;
+            saveUserNotebook();
+          }
+          renderInspector();
+          return;
+        }
+      }
+
       state.searchResult = { word: q, loading: true };
       renderInspector();
       const targetTerm = IRREGULAR_LEMMAS[q] || q;
-      const lemmaHint = candidates.length > 1 ? candidates[candidates.length - 1] : targetTerm;
+      const lemmaHint = candidates.length > 1 ? candidates[1] : targetTerm;
       const online = await fetchOnlineDictionary(targetTerm, false, lemmaHint);
       if (online) {
         state.searchResult = {
@@ -2813,6 +2849,7 @@
             if (PHRASE_DICT[lw]) mean = normalizeDictEntry(PHRASE_DICT[lw]).zh;
             else if (VOCAB_DB[lw]) mean = VOCAB_DB[lw].meanings[0];
             else if (MINI_DICT[lw]) mean = normalizeDictEntry(MINI_DICT[lw]).zh;
+            else if (BASE_DICT[lw]) mean = Array.isArray(BASE_DICT[lw]) ? BASE_DICT[lw][1] : String(BASE_DICT[lw]);
             else mean = "（点击补充中文释义）";
           }
           if (!findInNotebook(rawW)) {
