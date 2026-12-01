@@ -957,6 +957,7 @@
         const fileObj = data.files && data.files[GIST_FILENAME];
         if (fileObj && fileObj.content) {
           mergeRemotePayload(JSON.parse(fileObj.content));
+          healNotebookUndefinedEntries();
           renderAll();
         }
         const hhmm = new Date().toTimeString().slice(0, 5);
@@ -1573,7 +1574,7 @@
       }).join("");
     }
 
-    const ONLINE_DICT_CACHE_KEY = "cet6_online_dict_cache_v1";
+    const ONLINE_DICT_CACHE_KEY = "cet6_online_dict_cache_v2";
     function getOnlineDictCache() {
       try { return JSON.parse(localStorage.getItem(ONLINE_DICT_CACHE_KEY) || "{}"); } catch (_) { return {}; }
     }
@@ -1628,18 +1629,39 @@
       return String(str || "").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
     }
 
-    async function fetchOnlineDictionary(term, isPhrase) {
+    function parseZhWiktionaryExtract(extract) {
+      if (!extract) return "";
+      const enIdx = extract.search(/==\s*英语\s*==|==\s*英語\s*==/);
+      const block = enIdx >= 0 ? extract.slice(enIdx) : extract;
+      const lines = block.split("\n").map(l => l.trim()).filter(Boolean);
+      const defs = [];
+      for (const l of lines) {
+        if (/^==[^=]/.test(l) && defs.length) break;
+        if (/^=/.test(l)) continue;
+        if (/^(國際音標|国际音标|韻部|韵部|同音詞|同音词|斷字|断字|詞源|词源|參見|参见|参考|參考|派生|相关|相關|翻譯|翻译)/.test(l)) continue;
+        if (/[\u4e00-\u9fa5]/.test(l) && l.length <= 60) {
+          defs.push(l.replace(/^[\d\.\-\*#]+\s*/, ""));
+          if (defs.length >= 4) break;
+        }
+      }
+      return defs.join("；");
+    }
+
+    async function fetchOnlineDictionary(term, isPhrase, lemmaHint) {
       const cacheKey = term.toLowerCase();
       const cached = getOnlineDictCache()[cacheKey];
-      if (cached) return cached;
+      if (cached && cached.zh && /[\u4e00-\u9fa5]/.test(cached.zh)) return cached;
 
+      const hasZh = (s) => typeof s === "string" && /[\u4e00-\u9fa5]/.test(s) && !/MYMEMORY WARNING|QUOTA|INVALID/i.test(s);
       const posCnMap = { noun: "n.", verb: "v.", adjective: "adj.", adverb: "adv.", preposition: "prep.", conjunction: "conj.", pronoun: "pron.", interjection: "interj." };
+      const wikiWord = (lemmaHint || term).toLowerCase();
       const reqs = [
         fetch(`https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=zh-CN&dt=t&dt=bd&q=${encodeURIComponent(term)}`).then(r => r.ok ? r.json() : null).catch(() => null),
         isPhrase ? Promise.resolve(null) : fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(term)}`).then(r => r.ok ? r.json() : null).catch(() => null),
-        fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(term)}&langpair=en|zh-CN`).then(r => r.ok ? r.json() : null).catch(() => null)
+        fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(term)}&langpair=en|zh-CN`).then(r => r.ok ? r.json() : null).catch(() => null),
+        isPhrase ? Promise.resolve(null) : fetch(`https://zh.wiktionary.org/w/api.php?action=query&prop=extracts&explaintext=1&exchars=700&format=json&origin=*&titles=${encodeURIComponent(wikiWord)}`).then(r => r.ok ? r.json() : null).catch(() => null)
       ];
-      const [gtxData, enData, mmData] = await Promise.all(reqs);
+      const [gtxData, enData, mmData, wikiData] = await Promise.all(reqs);
 
       let zhParts = [];
       let mainZh = "";
@@ -1651,17 +1673,37 @@
           gtxData[1].forEach(group => {
             if (group && group[0] && Array.isArray(group[1]) && group[1].length) {
               const p = posCnMap[String(group[0]).toLowerCase()] || group[0];
-              zhParts.push(`${p} ${group[1].slice(0, 5).join("，")}`);
+              const items = group[1].filter(hasZh).slice(0, 5);
+              if (items.length) zhParts.push(`${p} ${items.join("，")}`);
             }
           });
         }
       }
-      if (!zhParts.length && mainZh && mainZh.toLowerCase() !== term.toLowerCase()) {
+      if (!zhParts.length && hasZh(mainZh)) {
         zhParts.push(mainZh);
       }
       if (!zhParts.length && mmData?.responseData?.translatedText) {
         const mt = String(mmData.responseData.translatedText).trim();
-        if (mt && mt.toLowerCase() !== term.toLowerCase()) zhParts.push(mt);
+        if (hasZh(mt)) zhParts.push(mt);
+      }
+      if (!zhParts.length && wikiData?.query?.pages) {
+        const pageObj = Object.values(wikiData.query.pages)[0];
+        const wikiZh = parseZhWiktionaryExtract(pageObj?.extract || "");
+        if (hasZh(wikiZh)) zhParts.push(wikiZh);
+      }
+      if (!zhParts.length && !isPhrase && lemmaHint && lemmaHint.toLowerCase() !== term.toLowerCase()) {
+        const [gtxBase, mmBase] = await Promise.all([
+          fetch(`https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=zh-CN&dt=t&dt=bd&q=${encodeURIComponent(lemmaHint)}`).then(r => r.ok ? r.json() : null).catch(() => null),
+          fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(lemmaHint)}&langpair=en|zh-CN`).then(r => r.ok ? r.json() : null).catch(() => null)
+        ]);
+        if (Array.isArray(gtxBase) && Array.isArray(gtxBase[0])) {
+          const bz = gtxBase[0].map(seg => seg && seg[0] ? seg[0] : "").join("").trim();
+          if (hasZh(bz)) zhParts.push(bz);
+        }
+        if (!zhParts.length && mmBase?.responseData?.translatedText) {
+          const mt2 = String(mmBase.responseData.translatedText).trim();
+          if (hasZh(mt2)) zhParts.push(mt2);
+        }
       }
 
       let phonetic = "", audio = "", posText = "", synText = "", enDefs = [];
@@ -1696,12 +1738,13 @@
         phonetic,
         audio,
         pos: posText || (isPhrase ? "词组" : ""),
-        zh: zhMeaning || (enDefs[0]?.def || ""),
+        zh: zhMeaning,
+        noZhFallback: !zhMeaning,
         syn: synText,
         enDefs,
         source: "在线双语实时查询"
       };
-      setOnlineDictCache(cacheKey, result);
+      if (zhMeaning && hasZh(zhMeaning)) setOnlineDictCache(cacheKey, result);
       return result;
     }
 
@@ -1808,7 +1851,8 @@
       state.searchResult = { word: q, loading: true };
       renderInspector();
       const targetTerm = IRREGULAR_LEMMAS[q] || q;
-      const online = await fetchOnlineDictionary(targetTerm, false);
+      const lemmaHint = candidates.length > 1 ? candidates[candidates.length - 1] : targetTerm;
+      const online = await fetchOnlineDictionary(targetTerm, false, lemmaHint);
       if (online) {
         state.searchResult = {
           ...online,
@@ -1878,8 +1922,11 @@
               <button type="button" data-nb-toggle-word="${escapeHtmlAttr(r.word)}" data-nb-toggle-meaning="${escapeHtmlAttr(r.zh || '')}" class="px-3 py-1.5 rounded-lg text-xs font-bold border transition shrink-0 ${findInNotebook(r.word) ? 'bg-violet-600 text-white border-violet-700 shadow-sm' : 'bg-violet-50 text-violet-800 border-violet-200 hover:bg-violet-100'}">${findInNotebook(r.word) ? '⭐ 已收入生词本' : '➕ 加入我的生词本'}</button>
             </div>
             <div class="rounded-xl bg-stone-50 border border-stone-200 p-3.5 text-sm text-slate-900 leading-relaxed">
-              <div class="text-xs font-bold text-slate-500 mb-1">常见中文释义</div>
-              ${escapeHtmlAttr(r.zh || "暂无中文释义")}
+              <div class="flex items-center justify-between gap-2 mb-1">
+                <span class="text-xs font-bold text-slate-500">常见中文释义</span>
+                ${r.noZhFallback ? `<button type="button" data-retry-lookup="${escapeHtmlAttr(r.word)}" class="text-[11px] font-semibold text-indigo-600 hover:underline">🔄 重试获取中文</button>` : ""}
+              </div>
+              ${r.zh ? escapeHtmlAttr(r.zh) : `<span class="text-xs text-slate-500">在线中文接口暂时限流，下方已展示英英释义，可点「重试」或直达有道/剑桥词典。</span>`}
             </div>
             ${enDefsHtml}
             ${synHtml}
@@ -2243,6 +2290,7 @@
       const placeholderWs = document.getElementById("placeholder-workspace");
 
       renderModuleNav();
+      if (!mod) { renderAll(); return; }
       if (mod.placeholder) {
         readingWs.classList.add("hidden");
         placeholderWs.classList.remove("hidden");
@@ -2256,6 +2304,10 @@
       readingWs.classList.remove("hidden");
       state.activeQNum = mod.qRange[0];
       state.activeWordKey = modKey === "longReading" ? (state.set === "set1" ? "oversight" : state.set === "set2" ? "discern" : "synchronize") : (state.set === "set1" ? (modKey === "readingB" ? "equity" : "complacent") : state.set === "set2" ? (modKey === "readingB" ? "unsolicited" : "solidarity") : (modKey === "readingB" ? "irony" : "mindfulness"));
+      if (!VOCAB_DB[state.activeWordKey]) {
+        const firstK = Object.keys(VOCAB_DB)[0];
+        if (firstK) state.activeWordKey = firstK;
+      }
       state.searchResult = null;
       switchTab("quiz");
       renderAll();
@@ -2369,6 +2421,12 @@
     // ==================== 5. 事件绑定 ====================
     document.addEventListener("DOMContentLoaded", () => {
       document.body.addEventListener("click", (e) => {
+        const retryBtn = e.target.closest("[data-retry-lookup]");
+        if (retryBtn) {
+          const rw = retryBtn.getAttribute("data-retry-lookup");
+          if (rw) lookupWord(rw);
+          return;
+        }
         const aBtn = e.target.closest("[data-play-audio]");
         if (aBtn) {
           const url = aBtn.getAttribute("data-play-audio");
