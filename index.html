@@ -1793,6 +1793,23 @@
       }
     }
 
+    function isMeaningPlaceholder(m) {
+      const t = (m || "").trim();
+      return !t || t === "undefined" || t === "[object Object]" || /^（.*补充.*）$/.test(t);
+    }
+
+    function findNotebookMatch(q, candidates) {
+      const direct = findInNotebook(q);
+      if (direct) return direct;
+      if (Array.isArray(candidates)) {
+        for (const c of candidates) {
+          const hit = findInNotebook(c);
+          if (hit) return hit;
+        }
+      }
+      return null;
+    }
+
     async function lookupWord(rawInput) {
       const q = rawInput.trim().toLowerCase().replace(/\s+/g, " ").replace(/^[^a-z]+|[^a-z-]+$/g, "");
       if (!q) return;
@@ -1816,6 +1833,21 @@
           state.searchResult = localRes;
           renderInspector();
           if (pNorm.isBrief) enrichLookupResult(pKey, localRes, true);
+          return;
+        }
+        const nbPhrase = findNotebookMatch(q);
+        if (nbPhrase && !isMeaningPlaceholder(nbPhrase.meaning)) {
+          state.searchResult = {
+            word: nbPhrase.word,
+            phonetic: "",
+            pos: "个人词组笔记",
+            zh: nbPhrase.meaning,
+            syn: "",
+            source: "⭐ 我的生词本笔记",
+            isUserNote: true,
+            isPhrase: true
+          };
+          renderInspector();
           return;
         }
         state.searchResult = { word: q, loading: true, isPhrase: true };
@@ -1884,6 +1916,21 @@
         }
       }
 
+      const nbWord = findNotebookMatch(q, candidates);
+      if (nbWord && !isMeaningPlaceholder(nbWord.meaning)) {
+        state.searchResult = {
+          word: nbWord.word,
+          phonetic: nbWord.word.toLowerCase() !== q ? `（由 ${q} 匹配生词本）` : "",
+          pos: "个人生词笔记",
+          zh: nbWord.meaning,
+          syn: "",
+          source: "⭐ 我的生词本笔记",
+          isUserNote: true
+        };
+        renderInspector();
+        return;
+      }
+
       state.searchResult = { word: q, loading: true };
       renderInspector();
       const targetTerm = IRREGULAR_LEMMAS[q] || q;
@@ -1912,15 +1959,24 @@
         const r = state.searchResult;
         if (r.loading) { body.innerHTML = `<div class="py-8 text-center text-sm text-slate-500">正在联网查询 <strong>${escapeHtmlAttr(r.word)}</strong> ...</div>`; syncMobileLookupSheetIfOpen(); return; }
         if (r.notFound) {
-          const inNb = Boolean(findInNotebook(r.word));
+          const existingNb = findInNotebook(r.word);
+          const inNb = Boolean(existingNb);
+          const curVal = existingNb && !isMeaningPlaceholder(existingNb.meaning) ? existingNb.meaning : "";
           body.innerHTML = `
-            <div class="rounded-xl border border-stone-200 bg-stone-50 p-4 space-y-2.5 text-sm text-slate-700">
+            <div class="rounded-xl border border-stone-200 bg-stone-50 p-4 space-y-3 text-sm text-slate-700">
               <div class="flex items-center justify-between gap-2 flex-wrap">
                 <div class="font-bold text-slate-900">未获取到 "${escapeHtmlAttr(r.word)}" 的在线释义</div>
                 <button type="button" data-nb-toggle-word="${escapeHtmlAttr(r.word)}" data-nb-toggle-meaning="（点击生词本可自行补充释义）" class="px-2.5 py-1 rounded-lg text-xs font-bold border transition ${inNb ? 'bg-violet-600 text-white border-violet-700' : 'bg-violet-50 text-violet-800 border-violet-200 hover:bg-violet-100'}">${inNb ? '⭐ 已在生词本' : '➕ 加入生词本'}</button>
               </div>
-              <p class="text-xs text-slate-600">当前网络可能暂时无法连接词典接口，可点下方外部词典查看，或直接加入生词本并手写释义：</p>
-              <div class="flex flex-wrap gap-2 pt-1">
+              <form data-inline-nb-form data-word="${escapeHtmlAttr(r.word)}" class="space-y-2">
+                <label class="block text-xs font-semibold text-violet-900">✏️ 直接在此补充释义（保存后自动收入生词本，下次点词直接显示）：</label>
+                <div class="flex gap-1.5">
+                  <input type="text" data-inline-nb-input value="${escapeHtmlAttr(curVal)}" placeholder="例如：占（比例）；解释，说明" class="flex-1 min-w-0 px-2.5 py-1.5 text-xs rounded-lg border border-violet-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-violet-500" />
+                  <button type="submit" class="px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-xs font-bold shrink-0 transition">💾 保存释义</button>
+                </div>
+              </form>
+              <div class="flex flex-wrap items-center gap-2 pt-0.5">
+                <span class="text-[11px] text-slate-500">快速查阅：</span>
                 <a href="https://dict.youdao.com/result?word=${encodeURIComponent(r.word)}&lang=en" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded-md bg-white border border-stone-300 text-xs font-semibold text-indigo-600 hover:bg-indigo-50">有道词典 ↗</a>
                 <a href="https://dictionary.cambridge.org/dictionary/english-chinese-simplified/${encodeURIComponent(r.word)}" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded-md bg-white border border-stone-300 text-xs font-semibold text-indigo-600 hover:bg-indigo-50">剑桥词典 ↗</a>
               </div>
@@ -1966,6 +2022,20 @@
             </div>
             ${enDefsHtml}
             ${synHtml}
+            ${(() => {
+              const nbEntry = findInNotebook(r.word);
+              const showEditor = r.isUserNote || r.noZhFallback || Boolean(nbEntry);
+              if (!showEditor) return "";
+              const curNote = nbEntry && !isMeaningPlaceholder(nbEntry.meaning) ? nbEntry.meaning : (r.zh || "");
+              return `
+                <form data-inline-nb-form data-word="${escapeHtmlAttr(r.word)}" class="rounded-xl bg-violet-50/70 border border-violet-200 p-2.5 space-y-1.5">
+                  <div class="text-[11px] font-bold text-violet-900">✏️ 自定义生词笔记（可直接在此修改并同步）</div>
+                  <div class="flex gap-1.5">
+                    <input type="text" data-inline-nb-input value="${escapeHtmlAttr(curNote)}" placeholder="输入或补充你的中文记忆笔记..." class="flex-1 min-w-0 px-2.5 py-1 text-xs rounded-lg border border-violet-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-violet-500" />
+                    <button type="submit" class="px-2.5 py-1 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-xs font-bold shrink-0 transition">💾 保存</button>
+                  </div>
+                </form>`;
+            })()}
             <div class="flex flex-wrap gap-2 pt-0.5">
               <a href="https://dict.youdao.com/result?word=${encodeURIComponent(r.word)}&lang=en" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded-md bg-white border border-stone-200 text-[11px] font-semibold text-indigo-600 hover:bg-indigo-50">有道词典 ↗</a>
               <a href="https://dictionary.cambridge.org/dictionary/english-chinese-simplified/${encodeURIComponent(r.word)}" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded-md bg-white border border-stone-200 text-[11px] font-semibold text-indigo-600 hover:bg-indigo-50">剑桥词典 ↗</a>
@@ -2837,6 +2907,34 @@
       });
 
       document.body.addEventListener("submit", (e) => {
+        if (e.target && e.target.matches("[data-inline-nb-form]")) {
+          e.preventDefault();
+          const word = (e.target.getAttribute("data-word") || "").trim();
+          const inp = e.target.querySelector("[data-inline-nb-input]");
+          const meaning = (inp ? inp.value : "").trim();
+          if (!word || !meaning) return;
+          const existing = findInNotebook(word);
+          if (existing) {
+            existing.meaning = meaning;
+            saveUserNotebook();
+          } else {
+            toggleNotebookWord(word, meaning);
+          }
+          state.searchResult = {
+            word: existing ? existing.word : word,
+            phonetic: state.searchResult?.phonetic || "",
+            pos: state.searchResult?.pos || (word.includes(" ") ? "个人词组笔记" : "个人生词笔记"),
+            zh: meaning,
+            syn: state.searchResult?.syn || "",
+            enDefs: state.searchResult?.enDefs || [],
+            audio: state.searchResult?.audio || "",
+            source: "⭐ 我的生词本笔记",
+            isUserNote: true,
+            noZhFallback: false
+          };
+          renderAll();
+          return;
+        }
         if (e.target && e.target.id === "nb-quick-add-form") {
           e.preventDefault();
           const wEl = document.getElementById("nb-add-word");
